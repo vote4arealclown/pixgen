@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pixgen</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem;
+    font-family: system-ui, sans-serif;
+    background: #111; color: #eee;
+    max-width: 1100px; margin-inline: auto;
+  }
+  h1 { font-size: 1.4rem; letter-spacing: .05em; margin: 0; }
+  h1 span { color: #888; font-weight: normal; }
+  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+  #diag-toggle { background: #444; color: #eee; font-size: .85rem; padding: .5rem .9rem; }
+  #diag {
+    display: none; background: #161616; border: 1px solid #2a2a2a; border-radius: 8px;
+    padding: 1rem 1.2rem; margin-bottom: 1.5rem; font-size: .85rem;
+  }
+  #diag .row { display: flex; gap: 1.5rem; flex-wrap: wrap; margin-bottom: .6rem; }
+  #diag .row div b { color: #999; font-weight: normal; margin-right: .4rem; }
+  #diag .busy { color: #fc6; }
+  #diag .idle { color: #9c9; }
+  #diag table { width: 100%; border-collapse: collapse; margin-top: .4rem; }
+  #diag td, #diag th {
+    text-align: left; padding: .25rem .5rem; border-top: 1px solid #262626;
+    color: #bbb; font-weight: normal;
+  }
+  #diag th { color: #777; border-top: none; }
+  #diag td.job-done { color: #9c9; }
+  #diag td.job-error { color: #e88; }
+  #diag td.job-running, #diag td.job-queued { color: #fc6; }
+  form.bar { display: flex; gap: .5rem; margin-bottom: 1.5rem; }
+  input[type=text] {
+    flex: 1; padding: .6rem .8rem; font-size: 1rem;
+    background: #1c1c1c; border: 1px solid #333; border-radius: 6px; color: #eee;
+  }
+  input[type=text]:focus { outline: none; border-color: #666; }
+  select {
+    padding: .6rem .5rem; font-size: .95rem;
+    background: #1c1c1c; border: 1px solid #333; border-radius: 6px; color: #eee;
+  }
+  input[type=number] {
+    width: 4.2rem; padding: .6rem .5rem; font-size: .95rem;
+    background: #1c1c1c; border: 1px solid #333; border-radius: 6px; color: #eee;
+  }
+  #gen-negative { flex: 0.55; }
+  button {
+    padding: .6rem 1.1rem; font-size: .95rem; cursor: pointer;
+    background: #e8e8e8; color: #111; border: none; border-radius: 6px; font-weight: 600;
+  }
+  button:disabled { opacity: .4; cursor: wait; }
+  #status { min-height: 1.4rem; margin-bottom: .5rem; color: #9c9; font-size: .9rem; }
+  #status.error { color: #e88; }
+  #progress {
+    display: none; height: 6px; background: #2a2a2a; border-radius: 3px;
+    margin-bottom: 1rem; overflow: hidden;
+  }
+  #progress-fill { height: 100%; width: 0%; background: #9c9; transition: width .4s; }
+  .grid {
+    display: grid; gap: 1rem;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  }
+  .card { background: #1c1c1c; border: 1px solid #2a2a2a; border-radius: 8px; padding: .6rem; }
+  .card img { width: 100%; border-radius: 4px; image-rendering: pixelated; display: block; cursor: crosshair; }
+  .card .meta { font-size: .75rem; color: #999; margin: .5rem 0; word-break: break-word; }
+  .card .meta b { color: #ccc; }
+  .card form { display: flex; gap: .4rem; }
+  .card input { font-size: .8rem; padding: .4rem .5rem; }
+  .card button { font-size: .8rem; padding: .4rem .7rem; }
+  .card .upscale { width: 100%; margin-top: .4rem; background: #444; color: #eee; }
+  .empty { color: #666; }
+
+  #modal {
+    display: none; position: fixed; inset: 0; z-index: 10;
+    background: rgba(0,0,0,.75); align-items: center; justify-content: center;
+  }
+  #modal .panel {
+    background: #1c1c1c; border: 1px solid #333; border-radius: 10px;
+    padding: 1.2rem; width: 420px; max-width: 92vw;
+  }
+  #modal h2 { font-size: 1rem; margin: 0 0 .2rem; }
+  #modal .hint { font-size: .8rem; color: #999; margin-bottom: .8rem; }
+  #img-wrap { position: relative; width: 360px; max-width: 100%; cursor: crosshair; user-select: none; }
+  #img-wrap img { width: 100%; display: block; border-radius: 4px; image-rendering: pixelated; pointer-events: none; }
+  #sel {
+    display: none; position: absolute; border: 2px dashed #6cf;
+    background: rgba(102,204,255,.18); pointer-events: none;
+  }
+  #modal form { display: flex; gap: .5rem; margin-top: .8rem; }
+  #modal .cancel { background: #444; color: #eee; }
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>pixgen <span>local 200×200 b&amp;w image maker</span></h1>
+  <button id="diag-toggle" type="button">Diagnostics</button>
+</div>
+
+<div id="diag">
+  <div class="row" id="diag-summary"></div>
+  <table>
+    <tr><th>job</th><th>kind</th><th>status</th><th>time</th><th>what</th></tr>
+    <tbody id="diag-jobs"></tbody>
+  </table>
+</div>
+
+<form class="bar" id="gen-form">
+  <input type="text" id="gen-prompt" placeholder="describe the image you want… (first ~60 words count)" required autofocus>
+  <input type="text" id="gen-negative" placeholder="avoid… (detailed engine only)" title="negative prompt — only used by the detailed engine">
+  <select id="gen-model" title="engine">
+    <option value="lcm" selected>detailed · lcm</option>
+    <option value="turbo">fast · turbo</option>
+  </select>
+  <select id="gen-style" title="style preset"></select>
+  <input type="number" id="gen-count" value="1" min="1" max="20" title="variations to queue">
+  <button type="submit">Generate</button>
+</form>
+
+<div id="status"></div>
+<div id="progress"><div id="progress-fill"></div></div>
+<div class="grid" id="grid"></div>
+
+<div id="modal">
+  <div class="panel">
+    <h2 id="inpaint-title">inpaint</h2>
+    <div class="hint">drag a box over the area to change, then say what goes there</div>
+    <div id="img-wrap">
+      <img id="inpaint-img" alt="">
+      <div id="sel"></div>
+    </div>
+    <form id="inpaint-form">
+      <input type="text" id="inpaint-prompt" placeholder="e.g. a shark fin cutting through the water" required>
+      <button type="submit">Inpaint</button>
+      <button type="button" class="cancel" id="inpaint-cancel">Cancel</button>
+    </form>
+  </div>
+</div>
+
+<script>
+const grid = document.getElementById('grid');
+const statusBox = document.getElementById('status');
+let busy = false;
+
+function setStatus(msg, isError = false) {
+  statusBox.textContent = msg;
+  statusBox.className = isError ? 'error' : '';
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.detail || res.statusText);
+  }
+  return res.json();
+}
+
+const progressBar = document.getElementById('progress');
+const progressFill = document.getElementById('progress-fill');
+
+function showProgress(done, total) {
+  progressBar.style.display = 'block';
+  progressFill.style.width = Math.round(100 * done / total) + '%';
+}
+
+function hideProgress() {
+  progressBar.style.display = 'none';
+  progressFill.style.width = '0%';
+}
+
+function pollJob(jobId) {
+  return new Promise((resolve, reject) => {
+    const timer = setInterval(async () => {
+      try {
+        const job = await api('/api/jobs/' + jobId);
+        if (job.status === 'running') {
+          if (job.progress) {
+            setStatus(`working… step ${job.progress.done}/${job.progress.total}`);
+            showProgress(job.progress.done, job.progress.total);
+          } else {
+            setStatus('working… (loading model / preparing)');
+          }
+        } else {
+          setStatus('queued…');
+        }
+        if (job.status === 'done') { clearInterval(timer); hideProgress(); resolve(job.entry); }
+        if (job.status === 'error') { clearInterval(timer); hideProgress(); reject(new Error(job.error)); }
+      } catch (err) { clearInterval(timer); hideProgress(); reject(err); }
+    }, 2000);
+  });
+}
+
+async function runJob(path, body) {
+  if (busy) { setStatus('already working on an image — please wait', true); return; }
+  busy = true;
+  document.querySelectorAll('button').forEach(b => b.disabled = true);
+  try {
+    const job = await api(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const entry = await pollJob(job.id);
+    setStatus(`saved ${entry.file}`);
+    await loadGallery();
+  } catch (err) {
+    setStatus(err.message, true);
+  } finally {
+    busy = false;
+    document.querySelectorAll('button').forEach(b => b.disabled = false);
+  }
+}
+
+document.getElementById('gen-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const input = document.getElementById('gen-prompt');
+  runJob('/api/generate', {
+    prompt: input.value,
+    style: document.getElementById('gen-style').value,
+    model: document.getElementById('gen-model').value,
+    negative_prompt: document.getElementById('gen-negative').value || null,
+    count: parseInt(document.getElementById('gen-count').value, 10) || 1,
+  });
+  input.value = '';
+});
+
+async function loadStyles() {
+  const select = document.getElementById('gen-style');
+  const styles = await api('/api/styles');
+  styles.forEach(s => {
+    const opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = s.id === 'none' ? 'no style' : s.id.replace(/-/g, ' ');
+    select.appendChild(opt);
+  });
+}
+
+loadStyles();
+
+/* ---- diagnostics panel ---- */
+
+const diagPanel = document.getElementById('diag');
+let diagTimer = null;
+
+function fmtSecs(s) {
+  if (s < 60) return s + 's';
+  return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
+}
+
+async function refreshDiag() {
+  try {
+    const s = await api('/api/status');
+    const jobDesc = s.busy
+      ? s.current_job.kind +
+        (s.current_job.progress ? ` step ${s.current_job.progress.done}/${s.current_job.progress.total}` : '') +
+        ` (${fmtSecs(s.current_job.elapsed_seconds)})`
+      : '';
+    const state = s.busy
+      ? `<span class="busy">working — ${jobDesc}</span>`
+      : '<span class="idle">idle</span>';
+    document.getElementById('diag-summary').innerHTML = `
+      <div><b>status</b>${state}</div>
+      <div><b>queue</b>${s.queue_length}</div>
+      <div><b>uptime</b>${fmtSecs(s.uptime_seconds)}</div>
+      <div><b>memory</b>${s.memory_mb} MB</div>
+      <div><b>models</b>${s.models_loaded.join(', ') || 'none yet'}</div>
+      <div><b>gallery</b>${s.gallery_count} images (${s.gallery_size_mb} MB)</div>`;
+    document.getElementById('diag-jobs').innerHTML = s.recent_jobs.map(j => `
+      <tr>
+        <td>${j.result_id ? '#' + j.result_id : ''}</td>
+        <td>${j.kind}</td>
+        <td class="job-${j.status}">${j.status}${j.error ? ': ' + j.error : ''}</td>
+        <td>${fmtSecs(j.elapsed_seconds)}</td>
+        <td>${j.label}</td>
+      </tr>`).join('');
+  } catch (err) {
+    document.getElementById('diag-summary').innerHTML = `<div class="busy">status error: ${err.message}</div>`;
+  }
+}
+
+document.getElementById('diag-toggle').addEventListener('click', () => {
+  const opening = diagPanel.style.display === 'none';
+  diagPanel.style.display = opening ? 'block' : 'none';
+  if (opening) {
+    refreshDiag();
+    diagTimer = setInterval(refreshDiag, 3000);
+  } else {
+    clearInterval(diagTimer);
+    diagTimer = null;
+  }
+});
+
+/* ---- inpaint editor ---- */
+
+const modal = document.getElementById('modal');
+const wrap = document.getElementById('img-wrap');
+const sel = document.getElementById('sel');
+let inpaintId = null;
+let inpaintBox = null;
+let dragStart = null;
+
+function openInpaint(entry) {
+  inpaintId = entry.id;
+  inpaintBox = null;
+  sel.style.display = 'none';
+  document.getElementById('inpaint-title').textContent = 'inpaint #' + entry.id;
+  document.getElementById('inpaint-img').src = '/gallery/' + entry.file;
+  document.getElementById('inpaint-prompt').value = '';
+  modal.style.display = 'flex';
+}
+
+function closeInpaint() {
+  modal.style.display = 'none';
+  inpaintId = null;
+  inpaintBox = null;
+  dragStart = null;
+}
+
+document.getElementById('inpaint-cancel').addEventListener('click', closeInpaint);
+
+function clamp(v, lo, hi) { return Math.min(Math.max(v, lo), hi); }
+
+wrap.addEventListener('mousedown', e => {
+  const r = wrap.getBoundingClientRect();
+  dragStart = { x: e.clientX - r.left, y: e.clientY - r.top, w: r.width, h: r.height };
+  inpaintBox = null;
+  e.preventDefault();
+});
+
+window.addEventListener('mousemove', e => {
+  if (!dragStart) return;
+  const r = wrap.getBoundingClientRect();
+  const x1 = clamp(e.clientX - r.left, 0, r.width);
+  const y1 = clamp(e.clientY - r.top, 0, r.height);
+  const left = Math.min(dragStart.x, x1), top = Math.min(dragStart.y, y1);
+  sel.style.display = 'block';
+  sel.style.left = left + 'px';
+  sel.style.top = top + 'px';
+  sel.style.width = Math.abs(x1 - dragStart.x) + 'px';
+  sel.style.height = Math.abs(y1 - dragStart.y) + 'px';
+});
+
+window.addEventListener('mouseup', e => {
+  if (!dragStart) return;
+  const r = wrap.getBoundingClientRect();
+  const x1 = clamp(e.clientX - r.left, 0, r.width);
+  const y1 = clamp(e.clientY - r.top, 0, r.height);
+  const x = Math.min(dragStart.x, x1) / r.width;
+  const y = Math.min(dragStart.y, y1) / r.height;
+  const w = Math.abs(x1 - dragStart.x) / r.width;
+  const h = Math.abs(y1 - dragStart.y) / r.height;
+  if (w > 0.02 && h > 0.02) {
+    inpaintBox = { x, y, width: w, height: h };
+  } else {
+    sel.style.display = 'none';
+  }
+  dragStart = null;
+});
+
+document.getElementById('inpaint-form').addEventListener('submit', e => {
+  e.preventDefault();
+  if (!inpaintBox) { setStatus('drag a box on the image first', true); return; }
+  const prompt = document.getElementById('inpaint-prompt').value;
+  const id = inpaintId;
+  const box = inpaintBox;
+  closeInpaint();
+  runJob(`/api/inpaint/${id}`, { prompt, box });
+});
+
+/* ---- gallery ---- */
+
+function card(entry) {
+  const div = document.createElement('div');
+  div.className = 'card';
+  div.innerHTML = `
+    <img src="/gallery/${entry.file}" alt="${entry.prompt}" title="click to inpaint a region">
+    <div class="meta"><b>#${entry.id}</b>${entry.parent ? ` (from #${entry.parent})` : ''}<br>${entry.prompt}</div>
+    <form>
+      <input type="text" placeholder="add a prompt to refine…" required>
+      <button type="submit">Refine</button>
+    </form>
+    <button class="upscale" type="button">Upscale 4× (add detail)</button>`;
+  div.querySelector('img').addEventListener('click', () => openInpaint(entry));
+  div.querySelector('.upscale').addEventListener('click', () => {
+    runJob(`/api/upscale/${entry.id}`, {});
+  });
+  div.querySelector('form').addEventListener('submit', e => {
+    e.preventDefault();
+    const input = e.target.querySelector('input');
+    runJob(`/api/refine/${entry.id}`, { prompt: input.value });
+    input.value = '';
+  });
+  return div;
+}
+
+async function loadGallery() {
+  const images = await api('/api/images');
+  grid.innerHTML = '';
+  if (!images.length) {
+    grid.innerHTML = '<p class="empty">no images yet — generate one above</p>';
+    return;
+  }
+  images.forEach(entry => grid.appendChild(card(entry)));
+}
+
+loadGallery();
+</script>
+</body>
+</html>
