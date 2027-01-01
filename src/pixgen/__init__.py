@@ -1,3 +1,3 @@
-"""pixgen — local text-to-image tool (200x200 black & white)."""
+"""pixgen — local text-to-image tool (CPU-only, social-media-ready sizes)."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
