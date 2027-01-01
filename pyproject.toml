@@ -1,7 +1,7 @@
 [project]
 name = "pixgen"
-version = "0.1.0"
-description = "Local text-to-image tool: 200x200 black & white images from prompts, with iterative refinement"
+version = "0.2.0"
+description = "Local text-to-image tool: images from prompts on CPU, with social-media size presets, iterative refinement, inpainting, and upscaling"
 requires-python = ">=3.11"
 dependencies = [
     "torch>=2.6",

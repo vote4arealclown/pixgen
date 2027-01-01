@@ -20,6 +20,8 @@ class Entry:
     seed: int
     steps: int
     created: str
+    width: int = 200
+    height: int = 200
 
     @property
     def path(self) -> Path:
@@ -59,7 +61,14 @@ def list_entries() -> list[Entry]:
     return [Entry(**raw) for raw in _load_index()]
 
 
-def make_entry(prompt: str, parent: str | None, seed: int, steps: int) -> Entry:
+def make_entry(
+    prompt: str,
+    parent: str | None,
+    seed: int,
+    steps: int,
+    width: int = 200,
+    height: int = 200,
+) -> Entry:
     image_id = next_id()
     return Entry(
         id=image_id,
@@ -69,4 +78,6 @@ def make_entry(prompt: str, parent: str | None, seed: int, steps: int) -> Entry:
         seed=seed,
         steps=steps,
         created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        width=width,
+        height=height,
     )
