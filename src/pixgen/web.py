@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import engine, gallery, service, styles
+from . import engine, gallery, service, sizes, styles
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -38,6 +38,8 @@ class GenerateRequest(BaseModel):
     model: str = "lcm"  # "lcm" (detailed, supports negative prompts) or "turbo" (fast)
     negative_prompt: str | None = None  # only used by the lcm model
     count: int = Field(default=1, ge=1, le=20)  # variations to queue
+    size: str = sizes.DEFAULT_SIZE  # output size preset (see /api/sizes)
+    color: bool = False  # default output is black & white
 
 
 class RefineRequest(BaseModel):
@@ -149,6 +151,20 @@ def list_styles() -> list[dict]:
     return [{"id": key, "suffix": suffix} for key, suffix in styles.STYLES.items()]
 
 
+@app.get("/api/sizes")
+def list_sizes() -> list[dict]:
+    return [
+        {
+            "id": name,
+            "out_width": s.out_width,
+            "out_height": s.out_height,
+            "gen_width": s.gen_width,
+            "gen_height": s.gen_height,
+        }
+        for name, s in sizes.SIZES.items()
+    ]
+
+
 @app.get("/api/status")
 def status() -> dict:
     now = time.time()
@@ -162,6 +178,7 @@ def status() -> dict:
         "queue_length": len(queued),
         "recent_jobs": [_job_view(j, now) for j in reversed(jobs[-10:])],
         "models_loaded": engine.loaded_models(),
+        "dtype": engine.get_dtype(),
         "memory_mb": _rss_mb(),
         "uptime_seconds": round(now - _STARTED_AT),
         "gallery_count": len(images),
@@ -175,6 +192,8 @@ def generate(req: GenerateRequest) -> dict:
         raise HTTPException(status_code=400, detail=f"unknown style {req.style!r}")
     if req.model not in ("turbo", "lcm"):
         raise HTTPException(status_code=400, detail=f"unknown model {req.model!r}")
+    if req.size not in sizes.SIZES:
+        raise HTTPException(status_code=400, detail=f"unknown size {req.size!r}")
     jobs = []
     for i in range(req.count):
         # with an explicit seed, vary it per variation so images differ
@@ -183,6 +202,7 @@ def generate(req: GenerateRequest) -> dict:
             "generate", req.prompt, service.generate_image,
             prompt=req.prompt, seed=seed, steps=req.steps, style=req.style,
             model=req.model, negative_prompt=req.negative_prompt,
+            size=req.size, color=req.color,
         ))
     # single worker runs jobs FIFO, so when the last one is done they all are
     return {"id": jobs[-1]["id"], "count": req.count, "jobs": [j["id"] for j in jobs]}
@@ -194,6 +214,11 @@ def refine(image_id: str, req: RefineRequest) -> dict:
         gallery.get_entry(image_id)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"no image with id {image_id}")
+    if req.steps * req.strength < 1:
+        raise HTTPException(
+            status_code=400,
+            detail=f"steps x strength must be >= 1 (got {req.steps} x {req.strength}) — increase steps or strength",
+        )
     return _submit(
         "refine", f"#{image_id}: {req.prompt}", service.refine_image,
         image_id=image_id, prompt=req.prompt, seed=req.seed, steps=req.steps,

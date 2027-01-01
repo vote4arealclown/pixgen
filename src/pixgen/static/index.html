@@ -34,7 +34,7 @@
   #diag td.job-done { color: #9c9; }
   #diag td.job-error { color: #e88; }
   #diag td.job-running, #diag td.job-queued { color: #fc6; }
-  form.bar { display: flex; gap: .5rem; margin-bottom: 1.5rem; }
+  form.bar { display: flex; gap: .5rem; margin-bottom: 1.5rem; flex-wrap: wrap; }
   input[type=text] {
     flex: 1; padding: .6rem .8rem; font-size: 1rem;
     background: #1c1c1c; border: 1px solid #333; border-radius: 6px; color: #eee;
@@ -49,6 +49,10 @@
     background: #1c1c1c; border: 1px solid #333; border-radius: 6px; color: #eee;
   }
   #gen-negative { flex: 0.55; }
+  #color-label {
+    display: flex; align-items: center; gap: .3rem;
+    font-size: .85rem; color: #bbb; white-space: nowrap;
+  }
   button {
     padding: .6rem 1.1rem; font-size: .95rem; cursor: pointer;
     background: #e8e8e8; color: #111; border: none; border-radius: 6px; font-weight: 600;
@@ -97,7 +101,7 @@
 </head>
 <body>
 <div class="header">
-  <h1>pixgen <span>local 200×200 b&amp;w image maker</span></h1>
+  <h1>pixgen <span>local image maker — b&amp;w or color, social-ready sizes</span></h1>
   <button id="diag-toggle" type="button">Diagnostics</button>
 </div>
 
@@ -117,7 +121,11 @@
     <option value="turbo">fast · turbo</option>
   </select>
   <select id="gen-style" title="style preset"></select>
+  <select id="gen-size" title="output size"></select>
   <input type="number" id="gen-count" value="1" min="1" max="20" title="variations to queue">
+  <label id="color-label" title="keep color (default output is black &amp; white)">
+    <input type="checkbox" id="gen-color"> color
+  </label>
   <button type="submit">Generate</button>
 </form>
 
@@ -224,6 +232,8 @@ document.getElementById('gen-form').addEventListener('submit', e => {
     style: document.getElementById('gen-style').value,
     model: document.getElementById('gen-model').value,
     negative_prompt: document.getElementById('gen-negative').value || null,
+    size: document.getElementById('gen-size').value,
+    color: document.getElementById('gen-color').checked,
     count: parseInt(document.getElementById('gen-count').value, 10) || 1,
   });
   input.value = '';
@@ -240,7 +250,19 @@ async function loadStyles() {
   });
 }
 
+async function loadSizes() {
+  const select = document.getElementById('gen-size');
+  const sizes = await api('/api/sizes');
+  sizes.forEach(s => {
+    const opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = `${s.id} (${s.out_width}×${s.out_height})`;
+    select.appendChild(opt);
+  });
+}
+
 loadStyles();
+loadSizes();
 
 /* ---- diagnostics panel ---- */
 
@@ -267,7 +289,7 @@ async function refreshDiag() {
       <div><b>status</b>${state}</div>
       <div><b>queue</b>${s.queue_length}</div>
       <div><b>uptime</b>${fmtSecs(s.uptime_seconds)}</div>
-      <div><b>memory</b>${s.memory_mb} MB</div>
+      <div><b>memory</b>${s.memory_mb} MB (${s.dtype || 'fp32'})</div>
       <div><b>models</b>${s.models_loaded.join(', ') || 'none yet'}</div>
       <div><b>gallery</b>${s.gallery_count} images (${s.gallery_size_mb} MB)</div>`;
     document.getElementById('diag-jobs').innerHTML = s.recent_jobs.map(j => `
@@ -377,9 +399,10 @@ document.getElementById('inpaint-form').addEventListener('submit', e => {
 function card(entry) {
   const div = document.createElement('div');
   div.className = 'card';
+  const dims = entry.width && entry.height ? ` · ${entry.width}×${entry.height}` : '';
   div.innerHTML = `
     <img src="/gallery/${entry.file}" alt="${entry.prompt}" title="click to inpaint a region">
-    <div class="meta"><b>#${entry.id}</b>${entry.parent ? ` (from #${entry.parent})` : ''}<br>${entry.prompt}</div>
+    <div class="meta"><b>#${entry.id}</b>${entry.parent ? ` (from #${entry.parent})` : ''}${dims}<br>${entry.prompt}</div>
     <form>
       <input type="text" placeholder="add a prompt to refine…" required>
       <button type="submit">Refine</button>
